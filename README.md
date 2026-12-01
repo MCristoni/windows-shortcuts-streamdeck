@@ -38,7 +38,7 @@ A native plugin that puts Windows shortcuts on your deck. The first action is a 
 ## Installation
 
 - **Elgato Stream Deck**: install it for free from the [Elgato Marketplace](https://marketplace.elgato.com/product/shortcuts-for-windows-9ac4f217-bfaa-49c2-bcff-eca3f61d9ca3) (recommended), or download `com.mcristoni.windows-shortcuts.streamDeckPlugin` from the [Releases page](https://github.com/MCristoni/windows-shortcuts-streamdeck/releases/latest) and double-click it.
-- **Fifine AmpliGame / Fifine Control Deck / StreamDock**: download `com.mcristoni.windows-shortcuts.sdPlugin.zip` from the [Releases page](https://github.com/MCristoni/windows-shortcuts-streamdeck/releases/latest), extract it into `%APPDATA%\HotSpot\StreamDock\plugins\`, and restart the app.
+- **Fifine AmpliGame / Fifine Control Deck / StreamDock**: download the installer package `com.mcristoni.windows-shortcuts.sdPlugin` from the [Releases page](https://github.com/MCristoni/windows-shortcuts-streamdeck/releases/latest) and open it in the app.
 
 Step-by-step instructions, including uninstalling and troubleshooting, are in [How to use](docs/how-to-use.md).
 

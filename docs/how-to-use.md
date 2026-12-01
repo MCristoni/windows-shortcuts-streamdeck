@@ -23,10 +23,15 @@ This guide covers installing the plugin, putting the Do Not Disturb toggle on a 
 
 ### Fifine AmpliGame (Fifine Control Deck) / StreamDock
 
-These apps do not install `.streamDeckPlugin` files by double-click, so the plugin is installed by copying its folder.
+These apps do not read Elgato's `.streamDeckPlugin` files. They use their own installer package: a single file named `com.mcristoni.windows-shortcuts.sdPlugin`, with nothing after `.sdPlugin`.
 
-1. Download `com.mcristoni.windows-shortcuts.sdPlugin.zip` from the [latest release](https://github.com/MCristoni/windows-shortcuts-streamdeck/releases/latest).
-2. Close the app (also from the system tray).
+1. Download `com.mcristoni.windows-shortcuts.sdPlugin` from the [latest release](https://github.com/MCristoni/windows-shortcuts-streamdeck/releases/latest).
+2. Open it in the app. The action then appears in the **Shortcuts for Windows** category.
+
+**If your app does not offer to open the package**, install it by hand. The package is a zip archive, so:
+
+1. Close the app (also from the system tray).
+2. Rename the downloaded file to `com.mcristoni.windows-shortcuts.sdPlugin.zip`.
 3. Open `%APPDATA%\HotSpot\StreamDock\plugins\` in File Explorer (paste the path into the address bar).
 4. Extract the zip there. You should end up with:
    ```
@@ -69,7 +74,7 @@ The plugin could not talk to Windows. Check the plugin log (see [Logs](#logs)) f
 
 ### The key does not appear or never reacts (Fifine Control Deck / StreamDock)
 
-- Make sure the folder is extracted correctly (step 4 of the install).
+- Make sure the plugin folder landed in the right place, with `manifest.json` directly inside `...\plugins\com.mcristoni.windows-shortcuts.sdPlugin\`.
 - Check the app log in `%APPDATA%\HotSpot\StreamDock\logs\`. A healthy start contains:
   ```
   Plugin ... com.mcristoni.windows-shortcuts.sdPlugin is now connected

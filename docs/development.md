@@ -31,6 +31,7 @@ npm run build
 │   ├── build-icons.mjs                         # icons/*.svg -> imgs/plugin/*.png (base + @2x)
 │   ├── build-doc-images.mjs                    # Key previews for the docs (docs/images/)
 │   ├── pack.mjs                                # Build + release artifacts in dist/
+│   ├── make-installer.mjs                      # The StreamDock installer package (zip, verified on write)
 │   └── reload-plugin.ps1                       # Restart the running plugin
 ├── docs/                                       # Documentation (docs/images/ holds generated previews)
 └── rollup.config.mjs                           # Bundles src/ (including the .ps1 worker) into bin/plugin.js
@@ -45,7 +46,16 @@ npm run build
 | `npm run reload` | Kills the running plugin process; the host app relaunches it with the new build. |
 | `npm run icons` | Renders `icons/*.svg` into the plugin and category PNGs in `imgs/plugin/`. Never touches `imgs/actions/`. |
 | `npm run doc-images` | Rebuilds the key previews in `docs/images/` from the action PNGs. |
-| `npm run pack` | Builds and writes the release artifacts to `dist/`. |
+| `npm run pack` | Builds and writes both release artifacts to `dist/`: `com.mcristoni.windows-shortcuts.streamDeckPlugin` for Elgato Stream Deck, and `com.mcristoni.windows-shortcuts.sdPlugin` for StreamDock-based apps. |
+
+### The StreamDock installer package
+
+StreamDock-based apps (Fifine Control Deck, Mirabox StreamDock) install a plugin from a zip archive that has to be shaped exactly so:
+
+- one single top-level folder, named `com.mcristoni.windows-shortcuts.sdPlugin`, holding `manifest.json`, the built `bin/` and the runtime `imgs/`;
+- the archive's own filename identical to that folder name, with no `.zip` suffix.
+
+`tools/make-installer.mjs` writes the archive itself rather than calling `Compress-Archive`, which stores entry names with backslashes where the zip format calls for forward slashes. After writing, the script reads the file back and fails the build unless the entry count, the single top-level folder, the forward slashes and `manifest.json` are all as expected, so a malformed package cannot reach a release.
 
 ## Loading the plugin from source
 
