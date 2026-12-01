@@ -1,6 +1,6 @@
 # How it works
 
-This document explains what happens between pressing the key and Windows turning Do Not Disturb on, why it was built this way, and where its limits are.
+This document explains what happens between pressing a key and the thing actually changing — in Windows or in Micup — why each action was built the way it was, and where the limits are.
 
 ## Overview
 
@@ -8,18 +8,22 @@ This document explains what happens between pressing the key and Windows turning
 flowchart LR
     Deck["Deck key"] --> Host["Host app<br/>(Stream Deck / Control Deck)"]
     Host <-->|WebSocket| Plugin["Plugin process<br/>Node.js · bin/plugin.js"]
-    Plugin <-->|"stdin / stdout<br/>one line per command"| Worker["PowerShell worker<br/>(embedded in plugin.js)"]
-    Worker <-->|COM| QH["QuietHoursSettings<br/>(Windows notification platform)"]
-    QH --> Shell["Windows shell<br/>taskbar bell, Notification Center"]
+    Plugin <-->|"stdin / stdout<br/>one line per command"| Workers["PowerShell workers<br/>(embedded in plugin.js)"]
+    Workers <-->|COM| Win["Windows<br/>quiet hours · audio mixer · SendInput"]
+    Plugin <-->|"HTTPS + WebSocket"| Micup["Micup<br/>REST API · gateway"]
+    Win --> Shell["Windows shell"]
+    Micup --> App["Micup app"]
 ```
 
 1. The **host app** (Elgato Stream Deck, Fifine Control Deck, StreamDock) starts the plugin with Node.js and talks to it over a local WebSocket. The plugin uses the official [`@elgato/streamdeck`](https://github.com/elgatosf/streamdeck) SDK, which StreamDock-based apps also understand.
-2. The **plugin** (`src/`) keeps one **PowerShell worker** running in the background and sends it short text commands.
-3. The **worker** calls `QuietHoursSettings`, an internal Windows COM object that manages Do Not Disturb profiles. Windows persists the new state and updates the taskbar and Notification Center immediately.
+2. The **plugin** (`src/`) keeps long-lived **PowerShell workers** running in the background and sends them short text commands. One drives Do Not Disturb, one drives the audio mixer and synthetic keystrokes.
+3. **Windows** is reached through COM interfaces and `SendInput`. **Micup** is reached over its REST API for changes, and over its gateway WebSocket for reading live state.
 
-## Components
+The split matters: a key's *action* and a key's *state* often travel different paths. Several Micup keys act by pressing Micup's own global shortcut, because Micup exposes no way to do it remotely, while the resulting state is read from the gateway. That is why the key stays correct even when you mute from the app itself.
 
-### Action: `src/actions/do-not-disturb.ts`
+## The Do Not Disturb action
+
+### `src/actions/do-not-disturb.ts`
 
 A `SingletonAction` registered for `com.mcristoni.windows-shortcuts.dnd`. It handles three things:
 
@@ -58,7 +62,7 @@ The script is **not shipped as a file**. The build imports it as text into `bin/
 
 The response to state-changing commands is read back from Windows after the change, not assumed.
 
-## The Windows API
+### The Windows quiet hours API
 
 Windows models Do Not Disturb (called *Focus Assist* on Windows 10) as **quiet hours profiles**:
 
@@ -87,9 +91,9 @@ public interface IQuietHoursSettings {
 
 Any profile other than `Unrestricted` is reported as "on". Unknown profile IDs are rejected with `E_INVALIDARG`. Writing a profile goes through the Windows notification platform, which stores it in the per-user CloudStore and notifies the shell, so the change is visible immediately.
 
-## Why this approach
+### Why this approach
 
-Several simpler-looking approaches were considered, and most were tried first. None works reliably on current Windows 11:
+Several simpler-looking approaches were considered for Do Not Disturb, and most were tried first. None works reliably on current Windows 11:
 
 | Approach | Problem |
 | --- | --- |
@@ -102,16 +106,54 @@ The COM class needs no elevation, applies instantly, and gives a real read-back 
 
 **Why PowerShell instead of a native Node module?** A native addon or FFI library would need prebuilt binaries for the Node version bundled by each host app (StreamDock-based apps ship their own Node 20). PowerShell 5.1 and the .NET Framework compiler are present on every Windows 10/11 install, so the plugin stays a single JavaScript bundle.
 
+## The Micup actions
+
+### Micup has no local RPC
+
+Discord exposes a local RPC socket, which is how deck plugins control it. Micup does not. This was checked three ways: its [documentation](https://micup.gg/docs/) describes no local interface, its OAuth scopes cover no local control, and a running Micup client listens on no local port.
+
+Its voice state also belongs to whichever gateway session owns it, and a session can only change its own. So no API call can mute the app that is running on your machine.
+
+Hence the split:
+
+- **Acting** goes through Micup's own global shortcut, sent with `SendInput`, the documented Windows input API — or, where Micup offers a real API for it, through that API.
+- **Reading** goes through Micup's gateway WebSocket, which is what keeps the key honest.
+
+### What each action uses
+
+| Action | Acts via | Reads state via |
+| --- | --- | --- |
+| Mute, Deafen, Camera, Performance mode | Micup's global shortcut (`SendInput`) | Gateway `VOICE_STATE_UPDATE` |
+| Status | `PATCH /v1/users/@me/settings` | Gateway `USER_SETTINGS_UPDATE` |
+| Voice Channel | `micup://` deep link plus the *switch voice channel* shortcut | Gateway `VOICE_STATE_UPDATE` |
+| Micup Volume | Windows audio session APIs | The same APIs, read back |
+
+### Why not server mute
+
+`PATCH /v1/guilds/{id}/members/@me` has mute and deafen fields, and they were measured: the change lands in about 270 ms. They were still rejected, because they are a *moderator* mute, not yours. They need `MUTE_MEMBERS` in that server, they do nothing in a direct call, and when the server mute is lifted the client mutes itself again roughly a second later. The result mutes but never unmutes, which is useless for a toggle.
+
+### Why audio devices are switched in Windows, not only in Micup
+
+Changing the input or output device **only inside Micup**, the way Discord's plugin does, turned out to be impossible from outside the app. Micup has no local RPC, no API for it, and no global shortcut for it; the synced-preferences payload carries no audio-device fields; and `AppStorage['VoiceSettings']` is only read when the app starts. So the Micup Volume action works on the Windows side of the boundary, on Micup's own mixer session, which leaves your system volume alone.
+
+### Signing in
+
+Micup's desktop/browser handoff is used: the plugin asks Micup to start a login, opens your browser at the resulting URL, and polls until you approve it. Your password is typed into Micup's own page in your own browser; the plugin only ever receives the session token Micup hands back, and stores it in the host app's global settings.
+
 ## Limitations
 
 - **Undocumented interface.** `IQuietHoursSettings` is internal to Windows. A future Windows update could change or remove it; the plugin would then show the alert icon instead of toggling.
 - **Automatic rules.** The plugin reads and writes the *user-selected* profile. Do Not Disturb activated automatically by Windows (scheduled hours, gaming, full-screen apps, display duplication) may not be reflected on the key.
 - **Restricted PowerShell.** Machines that block PowerShell or enforce Constrained Language Mode prevent `Add-Type`, so the worker cannot start.
 - **Windows only.** The manifest declares Windows 10+ only.
+- **Micup keys depend on global shortcuts.** If the shortcut is not enabled as a global keybind in Micup, or does not match what the key sends, the key does nothing. The plugin cannot detect this, because `SendInput` reports only that the keystroke was delivered to Windows.
+- **Micup state needs a connected account.** Without one, a Micup key still acts but can only flip its own image.
+- **Audio devices cannot be switched inside Micup alone**, for the reasons above.
 
 ## Security and privacy
 
-- No network access, telemetry or data collection.
-- No administrator rights; everything runs as the signed-in user.
-- The only process started is `powershell.exe`, running the worker script embedded in the plugin (via `-EncodedCommand`). No script files are written to disk, and no other scripts or downloaded code are executed.
-- The only system change the plugin makes is selecting the Do Not Disturb profile, exactly as the Windows UI would.
+- **No telemetry and no data collection.** The only network traffic is to the Micup instance you configure, for the actions above.
+- **No administrator rights**; everything runs as the signed-in user.
+- **Your password is never seen by the plugin.** Signing in happens in your own browser on Micup's own page. The plugin receives only a session token, keeps it in the host app's global settings, and uses it to read your state and change your status. Revoke it from Micup's session list, or press **Sign out**.
+- **The only process started is `powershell.exe`**, running worker scripts that are embedded in the plugin bundle. The Do Not Disturb and keystroke workers are passed via `-EncodedCommand`, so nothing is written to disk. The audio worker is too large for a command line, so it is written to a fresh temporary directory, run from there, and deleted when the plugin exits. No downloaded code is ever executed.
+- **System changes are limited to** selecting the Do Not Disturb profile, setting the volume of Micup's own mixer session, and sending keystrokes — each exactly as the corresponding UI would.
